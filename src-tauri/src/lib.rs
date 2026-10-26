@@ -2439,6 +2439,9 @@ mod tests {
     }
 }
 
+mod pan_cli_lock;
+#[cfg(test)]
+mod pan_cli_regression;
 pub mod pan_minimal_cli;
 
 pub mod pan_cli_ipc;

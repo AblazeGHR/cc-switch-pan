@@ -109,10 +109,25 @@ fn execute(mut args: Vec<String>) -> Result<Value, String> {
     let _owner = if in_gui {
         None
     } else {
-        Some(crate::pan_cli_ipc::claim_owner()?)
+        // Shared lifetime ownership excludes GUI startup and legacy exclusive CLIs.
+        // Command-level read/write exclusion is independent of GUI ownership.
+        std::fs::create_dir_all(crate::config::get_app_config_dir())
+            .map_err(|_| "Cannot open GUI data directory")?;
+        Some(crate::pan_cli_lock::owner(
+            &crate::config::get_app_config_dir(),
+            true,
+            crate::pan_cli_lock::TIMEOUT,
+        )?)
     };
+    let root = crate::config::get_app_config_dir();
+    let writes = matches!(
+        shape.as_slice(),
+        ["auth", "default", _] | ["provider", "switch", _]
+    );
+    let mut command_guard =
+        crate::pan_cli_lock::command(&root, !writes, crate::pan_cli_lock::TIMEOUT)?;
     let argv: Vec<&str> = args.iter().map(String::as_str).collect();
-    match argv.as_slice() {
+    let result = match argv.as_slice() {
         ["auth", "status", "--json"] | ["auth", "list", "--json"] => {
             let manager = manager();
             runtime()?.block_on(async {
@@ -153,14 +168,26 @@ fn execute(mut args: Vec<String>) -> Result<Value, String> {
             Ok(json!({"ok": true}))
         }
         ["provider", "quota", id, "--json"] => {
-            ensure_exclusive_owner()?;
-            let state = state()?;
-            let providers = ProviderService::list(&state, app.clone()).map_err(|_| "GUI provider list failed")?;
+            let mut state = read_state()?;
+            let mut providers = ProviderService::list(&state, app.clone()).map_err(|_| "GUI provider list failed")?;
+            if providers.get(*id).ok_or("Unknown provider ID")?.is_codex_oauth() {
+                // Managed quota can persist rotated tokens. Never upgrade in
+                // place: release the reader, acquire the writer, then reload.
+                drop(providers);
+                drop(state);
+                drop(command_guard);
+                command_guard = crate::pan_cli_lock::command(&root, false, crate::pan_cli_lock::TIMEOUT)?;
+                ensure_exclusive_owner()?;
+                state = read_state()?;
+                providers = ProviderService::list(&state, app.clone()).map_err(|_| "GUI provider list failed")?;
+            }
             let provider = providers.get(*id).ok_or("Unknown provider ID")?;
             runtime()?.block_on(quota(&state, &app, provider))
         }
         _ => Err("Supported: --version; [--app codex|claude|gemini] provider list --json / provider switch ID / provider quota ID --json; auth status --json / auth default ID".into()),
-    }
+    };
+    drop(command_guard);
+    result
 }
 
 fn runtime() -> Result<tokio::runtime::Runtime, String> {
@@ -269,18 +296,57 @@ fn ensure_exclusive_owner() -> Result<(), String> {
         if !output.status.success() {
             return Err("Cannot verify GUI process ownership".into());
         }
-        let my_pid = std::process::id().to_string();
         if String::from_utf8_lossy(&output.stdout).lines().any(|line| {
             let fields: Vec<_> = line.split(',').map(|v| v.trim_matches('"')).collect();
             fields
                 .first()
                 .is_some_and(|v| v.eq_ignore_ascii_case("cc-switch.exe"))
-                && fields.get(1).copied() != Some(my_pid.as_str())
+                && fields
+                    .get(1)
+                    .and_then(|pid| pid.parse::<u32>().ok())
+                    .is_none_or(|pid| pid != std::process::id() && !same_cli_executable(pid))
         }) {
             return Err("Close the original CC Switch GUI/legacy CLI before quota refresh or switching; parallel credential writers are not supported".into());
         }
     }
     Ok(())
+}
+
+#[cfg(windows)]
+fn same_cli_executable(pid: u32) -> bool {
+    use windows_sys::Win32::{
+        Foundation::CloseHandle,
+        System::Threading::{
+            OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION,
+        },
+    };
+    // The installer names the console cc-switch.exe too. Cooperating callers
+    // of this exact executable already participate in our kernel locks; they
+    // must not be mistaken for an unrelated legacy GUI by tasklist's basename.
+    // A GUI started from this same executable holds exclusive lifetime ownership.
+    // Unknown/inaccessible images remain subject to the legacy fail-closed rule.
+    let Ok(current) = std::env::current_exe().and_then(std::fs::canonicalize) else {
+        return false;
+    };
+    unsafe {
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if process.is_null() {
+            return false;
+        }
+        let mut path = vec![0u16; 32768];
+        let mut length = path.len() as u32;
+        let queried = QueryFullProcessImageNameW(process, 0, path.as_mut_ptr(), &mut length);
+        CloseHandle(process);
+        if queried == 0 {
+            return false;
+        }
+        let other = PathBuf::from(String::from_utf16_lossy(&path[..length as usize]));
+        std::fs::canonicalize(other).is_ok_and(|other| {
+            other
+                .to_string_lossy()
+                .eq_ignore_ascii_case(&current.to_string_lossy())
+        })
+    }
 }
 
 async fn quota(state: &AppState, app: &AppType, provider: &Provider) -> Result<Value, String> {
@@ -351,6 +417,13 @@ fn quota_output(app: &AppType, provider: &Provider, status: &str, result: Value)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn process_image_identity_distinguishes_cli_peers_from_unknown_legacy_processes() {
+        assert!(same_cli_executable(std::process::id()));
+        assert!(!same_cli_executable(u32::MAX));
+    }
 
     #[test]
     fn console_rejects_unknown_command_before_data_access() {

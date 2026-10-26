@@ -25,7 +25,7 @@ pub(crate) fn claim_owner() -> Result<CliOwner, String> {
 }
 
 #[cfg(windows)]
-fn address() -> String {
+pub(crate) fn address() -> String {
     use sha2::{Digest, Sha256};
     let root = crate::config::get_app_config_dir()
         .to_string_lossy()
@@ -111,7 +111,6 @@ pub(crate) fn start(app: tauri::AppHandle) {
     #[cfg(windows)]
     {
         use tauri::{Emitter, Manager};
-        use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
         use tokio::net::windows::named_pipe::ServerOptions;
         // Reserve before spawning. No TCP/HTTP listener and no second credential manager.
         let path = address();
@@ -131,50 +130,9 @@ pub(crate) fn start(app: tauri::AppHandle) {
                 if pipe.connect().await.is_err() {
                     break;
                 }
-                // Sequential admission: one in-flight CLI request in this GUI process.
-                let (reader, mut writer) = tokio::io::split(pipe);
-                let mut line = String::new();
-                let read = tokio::time::timeout(
-                    Duration::from_secs(3),
-                    BufReader::new(reader.take(32769)).read_line(&mut line),
-                )
-                .await;
-                let args = if matches!(read, Ok(Ok(_))) && line.len() <= 32768 {
-                    serde_json::from_str::<Value>(&line)
-                        .ok()
-                        .filter(|v| v["protocol"] == "cc-switch-cli/v1")
-                        .and_then(|v| {
-                            serde_json::from_value::<Vec<String>>(v["arguments"].clone()).ok()
-                        })
-                } else {
-                    None
-                };
-                let response = if let Some(args) = args {
-                    let state = app.state::<crate::AppState>().inner().clone();
-                    let result = tauri::async_runtime::spawn_blocking(move || {
-                        crate::pan_minimal_cli::execute_in_gui(args, state)
-                    })
-                    .await;
-                    match result {
-                        Ok(Ok(value)) => {
-                            crate::tray::schedule_tray_refresh(&app);
-                            let _ = app.emit("cli-state-updated", json!({"source":"cli"}));
-                            json!({"result":value})
-                        }
-                        Ok(Err(error)) => json!({"error":error}),
-                        Err(_) => {
-                            json!({"error":"GUI command ended unexpectedly; outcome unknown"})
-                        }
-                    }
-                } else {
-                    json!({"error":"Invalid CLI IPC request"})
-                };
-                let mut output = serde_json::to_vec(&response).unwrap_or_default();
-                output.push(b'\n');
-                let _ =
-                    tokio::time::timeout(Duration::from_secs(2), writer.write_all(&output)).await;
-                // Dropping the connected pipe also closes clients with uncertain results.
-                drop(writer);
+                // Keep a listening instance available while requests execute.
+                // Clients never fall back to standalone execution after receipt.
+                let connected = pipe;
                 pipe = match ServerOptions::new()
                     .reject_remote_clients(true)
                     .create(&path)
@@ -182,6 +140,14 @@ pub(crate) fn start(app: tauri::AppHandle) {
                     Ok(next) => next,
                     Err(_) => break,
                 };
+                let request_app = app.clone();
+                tauri::async_runtime::spawn(async move {
+                    let state = request_app.state::<crate::AppState>().inner().clone();
+                    if serve(connected, state).await {
+                        crate::tray::schedule_tray_refresh(&request_app);
+                        let _ = request_app.emit("cli-state-updated", json!({"source":"cli"}));
+                    }
+                });
             }
         });
     }
@@ -189,6 +155,50 @@ pub(crate) fn start(app: tauri::AppHandle) {
     {
         let _ = app;
     }
+}
+
+#[cfg(windows)]
+pub(crate) async fn serve(
+    pipe: tokio::net::windows::named_pipe::NamedPipeServer,
+    state: crate::AppState,
+) -> bool {
+    use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+    let (reader, mut writer) = tokio::io::split(pipe);
+    let mut line = String::new();
+    let read = tokio::time::timeout(
+        Duration::from_secs(3),
+        BufReader::new(reader.take(32769)).read_line(&mut line),
+    )
+    .await;
+    let args = if matches!(read, Ok(Ok(_))) && line.len() <= 32768 {
+        serde_json::from_str::<Value>(&line)
+            .ok()
+            .filter(|v| v["protocol"] == "cc-switch-cli/v1")
+            .and_then(|v| serde_json::from_value::<Vec<String>>(v["arguments"].clone()).ok())
+    } else {
+        None
+    };
+    let response = if let Some(args) = args {
+        let result = tauri::async_runtime::spawn_blocking(move || {
+            crate::pan_minimal_cli::execute_in_gui(args, state)
+        })
+        .await;
+        match result {
+            Ok(Ok(value)) => {
+                json!({"result":value})
+            }
+            Ok(Err(error)) => json!({"error":error}),
+            Err(_) => {
+                json!({"error":"GUI command ended unexpectedly; outcome unknown"})
+            }
+        }
+    } else {
+        json!({"error":"Invalid CLI IPC request"})
+    };
+    let mut output = serde_json::to_vec(&response).unwrap_or_default();
+    output.push(b'\n');
+    let _ = tokio::time::timeout(Duration::from_secs(2), writer.write_all(&output)).await;
+    response.get("result").is_some()
 }
 
 #[cfg(all(test, windows))]
