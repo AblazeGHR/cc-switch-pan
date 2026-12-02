@@ -1205,6 +1205,7 @@ fn projected_route_table(settings: &serde_json::Value) -> toml_edit::Table {
         settings,
         official: false,
         proxy_injected_oauth: false,
+        exclusive_fields: &[],
     })
     .expect("row projects");
     match projection.route {

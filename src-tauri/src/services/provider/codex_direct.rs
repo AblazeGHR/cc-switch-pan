@@ -373,6 +373,11 @@ fn project(provider: &Provider) -> Result<CodexProjection, AppError> {
         settings: &provider.settings_config,
         official: is_official(provider),
         proxy_injected_oauth: provider.uses_proxy_injected_oauth(),
+        exclusive_fields: provider
+            .meta
+            .as_ref()
+            .map(|meta| meta.codex_exclusive_fields.as_slice())
+            .unwrap_or(&[]),
     })
 }
 

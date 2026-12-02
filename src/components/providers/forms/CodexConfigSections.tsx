@@ -9,6 +9,7 @@ import { useTranslation } from "react-i18next";
 import JsonEditor from "@/components/JsonEditor";
 import type { ProviderEditorInactiveField } from "@/lib/api/providers";
 import { InactiveFieldsPanel } from "./InactiveFieldsPanel";
+import { ExclusiveFieldsPanel } from "./ExclusiveFieldsPanel";
 import {
   extractCodexTopLevelInt,
   isCodexRemoteCompactionEnabled,
@@ -105,6 +106,9 @@ interface CodexConfigSectionProps {
   isProxyTakeover?: boolean;
   /** 行里保存着、但不随切换生效的全局设置（值是可以照抄的 TOML）。 */
   inactiveFields?: ProviderEditorInactiveField[];
+  /** 额外声明为“随供应商切换”的顶层 TOML 键。 */
+  exclusiveFields?: string[];
+  onExclusiveFieldsChange?: (fields: string[]) => void;
 }
 
 /**
@@ -118,6 +122,8 @@ export const CodexConfigSection: React.FC<CodexConfigSectionProps> = ({
   configError,
   isProxyTakeover = false,
   inactiveFields = [],
+  exclusiveFields = [],
+  onExclusiveFieldsChange,
 }) => {
   const { t } = useTranslation();
   const [isDarkMode, setIsDarkMode] = useState(false);
@@ -310,6 +316,14 @@ export const CodexConfigSection: React.FC<CodexConfigSectionProps> = ({
         showValidation={false}
         language="javascript"
       />
+
+      {onExclusiveFieldsChange && (
+        <ExclusiveFieldsPanel
+          toml={localValue}
+          fields={exclusiveFields}
+          onChange={onExclusiveFieldsChange}
+        />
+      )}
 
       <InactiveFieldsPanel
         fields={inactiveFields}

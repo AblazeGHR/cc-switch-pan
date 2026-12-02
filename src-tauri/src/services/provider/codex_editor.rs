@@ -205,7 +205,10 @@ fn plan_for_view(
 /// 保存时拆行用的投影。没填 Key 的行照样能存（和不经编辑器的新增一样，表单会先确认一次）：
 /// 存行不写 live。行要进 live 时（编辑直连的当前供应商、新增第一个供应商、它是代理路由那
 /// 家）写入按真实的行再投影一次，安全闸在那里拦，行跟着撤回。
-fn project_for_save(input: &RowInput<'_>) -> Result<CodexProjection, AppError> {
+fn project_for_save(
+    input: &RowInput<'_>,
+    exclusive_fields: &[String],
+) -> Result<CodexProjection, AppError> {
     let error = match CodexProjection::of(input) {
         Err(error) if is_keyless_fallback(&error) => error,
         other => return other,
@@ -217,6 +220,7 @@ fn project_for_save(input: &RowInput<'_>) -> Result<CodexProjection, AppError> {
         settings: &settings,
         official: input.official,
         proxy_injected_oauth: input.proxy_injected_oauth,
+        exclusive_fields,
     })
     .map_err(|_| error)?;
     if let Route::Custom { table, .. } = &mut projection.route {
@@ -333,15 +337,21 @@ pub(crate) fn plan_save(
     origin: &Origin,
     official: bool,
     proxy_injected_oauth: bool,
+    exclusive_fields: &[String],
+    stored_exclusive_fields: &[String],
     on_conflict: ConflictPolicy,
 ) -> Result<CodexEditorPlan, AppError> {
     let edited_doc = parse_text(config_text(edited), "edited")?;
     let base_doc = parse_text(config_text(base), "base")?;
-    let mut projection = project_for_save(&RowInput {
-        settings: edited,
-        official,
-        proxy_injected_oauth,
-    })?;
+    let mut projection = project_for_save(
+        &RowInput {
+            settings: edited,
+            official,
+            proxy_injected_oauth,
+            exclusive_fields,
+        },
+        exclusive_fields,
+    )?;
 
     let rendered = |doc: &DocumentMut, key: &str| doc.get(key).map(render);
     let from_live: Vec<Entry> = exclusive_entries(&base_doc)
@@ -370,7 +380,13 @@ pub(crate) fn plan_save(
     let mut base_entries = entries(&base_doc, &routes);
     base_entries.extend(removed_from_live);
     Ok(CodexEditorPlan {
-        row_settings: store_into_row(stored_row, edited, &projection)?,
+        row_settings: store_into_row(
+            stored_row,
+            edited,
+            &projection,
+            stored_exclusive_fields,
+            exclusive_fields,
+        )?,
         edits: TomlEdits::between(&base_entries, &entries(&edited_doc, &routes), on_conflict),
     })
 }
@@ -381,6 +397,8 @@ fn store_into_row(
     stored_row: Option<&Value>,
     edited: &Value,
     projection: &CodexProjection,
+    stored_exclusive_fields: &[String],
+    exclusive_fields: &[String],
 ) -> Result<Value, AppError> {
     let mut row = edited.clone();
     let stored_text = stored_row.map(config_text).unwrap_or("");
@@ -395,6 +413,10 @@ fn store_into_row(
         .iter()
         .chain(floor::CODEX_EXCLUSIVE_TOP.iter())
     {
+        root.remove(key);
+    }
+    // 额外独有字段也归供应商：旧清单和新清单里的键都先从行里清掉，再按投影写回。
+    for key in stored_exclusive_fields.iter().chain(exclusive_fields) {
         root.remove(key);
     }
     for segments in floor::CODEX_FLOOR_NESTED {
@@ -585,6 +607,8 @@ mod tests {
             &Origin::row(&stored).unwrap(),
             false,
             false,
+            &[],
+            &[],
             ConflictPolicy::Refuse,
         )
         .unwrap();
@@ -627,6 +651,8 @@ mod tests {
             &Origin::row(&stored).unwrap(),
             false,
             false,
+            &[],
+            &[],
             ConflictPolicy::Refuse,
         )
         .unwrap();
@@ -645,5 +671,47 @@ mod tests {
             Some("https://relay.example.com/v1"),
             "the proxy still finds the address"
         );
+    }
+
+    #[test]
+    fn extra_exclusive_field_is_kept_in_row_and_removed_when_unchecked() {
+        let fields = vec!["service_tier".to_string()];
+        let stored = json!({
+            "auth": { "OPENAI_API_KEY": "sk" },
+            "config": "service_tier = \"fast\"\n"
+        });
+        let plan = plan_save(
+            Some(&stored),
+            &stored,
+            &stored,
+            &Origin::row(&stored).unwrap(),
+            true,
+            false,
+            &fields,
+            &fields,
+            ConflictPolicy::Refuse,
+        )
+        .unwrap();
+        let text = plan.row_settings["config"].as_str().unwrap();
+        let parsed: toml::Table = toml::from_str(text).unwrap();
+        assert_eq!(parsed["service_tier"].as_str(), Some("fast"), "{text}");
+
+        // 取消勾选并从编辑器删掉：旧清单里的键必须一并从行里清掉，不能复活。
+        let edited = json!({ "auth": { "OPENAI_API_KEY": "sk" }, "config": "" });
+        let plan = plan_save(
+            Some(&plan.row_settings),
+            &edited,
+            &edited,
+            &Origin::row(&plan.row_settings).unwrap(),
+            true,
+            false,
+            &[],
+            &fields,
+            ConflictPolicy::Refuse,
+        )
+        .unwrap();
+        let text = plan.row_settings["config"].as_str().unwrap();
+        let parsed: toml::Table = toml::from_str(text).unwrap();
+        assert!(parsed.get("service_tier").is_none(), "{text}");
     }
 }

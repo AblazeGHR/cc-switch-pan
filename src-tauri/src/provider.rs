@@ -554,6 +554,16 @@ pub struct ProviderMeta {
     /// Codex OAuth FAST mode: inject `service_tier = "priority"` for ChatGPT Codex requests.
     #[serde(rename = "codexFastMode", skip_serializing_if = "Option::is_none")]
     pub codex_fast_mode: Option<bool>,
+    /// Codex 供应商额外声明为“随供应商切换”的顶层 TOML 键。
+    ///
+    /// 值是行 `settings_config.config` 里的普通顶层键；这里只记录字段名，投影时从行里读值。
+    /// 用于让 `service_tier` 之类的字段按账号写入/清理，而不是作为全局设置留给 live。
+    #[serde(
+        rename = "codexExclusiveFields",
+        default,
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub codex_exclusive_fields: Vec<String>,
     /// Codex Responses -> Chat Completions reasoning capability metadata.
     #[serde(rename = "codexChatReasoning", skip_serializing_if = "Option::is_none")]
     pub codex_chat_reasoning: Option<CodexChatReasoningConfig>,

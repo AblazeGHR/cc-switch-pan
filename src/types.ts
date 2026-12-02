@@ -216,6 +216,9 @@ export interface ProviderMeta {
   promptCacheRouting?: PromptCacheRoutingMode;
   // Codex OAuth FAST mode: injects service_tier="priority" on ChatGPT Codex requests
   codexFastMode?: boolean;
+  // Codex 供应商额外声明为“随供应商切换”的顶层 TOML 键（如 service_tier）。
+  // 值仍写在 settingsConfig.config 里，这里只记录键名。
+  codexExclusiveFields?: string[];
   // Codex Responses -> Chat Completions reasoning capability metadata
   codexChatReasoning?: CodexChatReasoning;
   // Codex → Anthropic path: emulate the Claude Code client (disabled by default; only an explicit true enables it)

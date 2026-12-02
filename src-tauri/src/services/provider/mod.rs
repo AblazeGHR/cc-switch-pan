@@ -5881,19 +5881,35 @@ impl ProviderService {
             .db
             .get_provider_by_id(&provider.id, app_type.as_str())?;
         let mut provider = provider;
-        let plan = codex_editor::plan_save(
-            existing.as_ref().map(|row| &row.settings_config),
-            &provider.settings_config,
-            &editor.base,
-            &match (existing.as_ref(), editor.draft.as_ref()) {
-                (Some(row), _) => codex_editor::Origin::row(&row.settings_config)?,
-                (None, Some(draft)) => codex_editor::Origin::row(draft)?,
-                (None, None) => codex_editor::Origin::Live(codex_editor::live_exclusive(state)?),
-            },
-            codex_direct::is_official(&provider),
-            provider.uses_proxy_injected_oauth(),
-            editor.on_conflict,
-        )?;
+        let plan = {
+            let exclusive_fields = provider
+                .meta
+                .as_ref()
+                .map(|meta| meta.codex_exclusive_fields.as_slice())
+                .unwrap_or(&[]);
+            let stored_exclusive_fields = existing
+                .as_ref()
+                .and_then(|row| row.meta.as_ref())
+                .map(|meta| meta.codex_exclusive_fields.as_slice())
+                .unwrap_or(&[]);
+            codex_editor::plan_save(
+                existing.as_ref().map(|row| &row.settings_config),
+                &provider.settings_config,
+                &editor.base,
+                &match (existing.as_ref(), editor.draft.as_ref()) {
+                    (Some(row), _) => codex_editor::Origin::row(&row.settings_config)?,
+                    (None, Some(draft)) => codex_editor::Origin::row(draft)?,
+                    (None, None) => {
+                        codex_editor::Origin::Live(codex_editor::live_exclusive(state)?)
+                    }
+                },
+                codex_direct::is_official(&provider),
+                provider.uses_proxy_injected_oauth(),
+                exclusive_fields,
+                stored_exclusive_fields,
+                editor.on_conflict,
+            )?
+        };
         provider.settings_config = plan.row_settings.clone();
         Self::validate_provider_settings(&app_type, &provider)?;
         Self::normalize_usage_script_credential_overrides(&app_type, &mut provider);
@@ -7720,6 +7736,24 @@ impl ProviderService {
                     }
                     if let Some(cfg_text) = config_value.as_str() {
                         crate::codex_config::validate_config_toml(cfg_text)?;
+                    }
+                }
+
+                if let Some(meta) = provider.meta.as_ref() {
+                    for key in &meta.codex_exclusive_fields {
+                        if !crate::live::project::codex::is_extra_exclusive_key(key) {
+                            return Err(AppError::localized(
+                                "provider.codex.exclusive_field.invalid",
+                                format!(
+                                    "供应商 {} 的额外独有字段 '{}' 不合法：只支持顶层普通键，且不能是关键字段",
+                                    provider.id, key
+                                ),
+                                format!(
+                                    "Provider {} has an invalid extra exclusive field '{}': only top-level plain keys are supported, and key fields are not allowed",
+                                    provider.id, key
+                                ),
+                            ));
+                        }
                     }
                 }
             }

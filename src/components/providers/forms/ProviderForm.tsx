@@ -434,6 +434,7 @@ function ProviderFormFull({
     );
     setHasValidCodexOfficialSelection(true);
     setCodexFastMode(initialData?.meta?.codexFastMode ?? false);
+    setCodexExclusiveFields(initialData?.meta?.codexExclusiveFields ?? []);
     setCodexChatReasoning(initialData?.meta?.codexChatReasoning ?? {});
     setPromptCacheRouting(initialData?.meta?.promptCacheRouting ?? "auto");
     setCustomUserAgent(initialData?.meta?.customUserAgent ?? "");
@@ -637,6 +638,9 @@ function ProviderFormFull({
   >(() => resolveManagedAccountId(initialData?.meta, "xai_oauth"));
   const [codexFastMode, setCodexFastMode] = useState<boolean>(
     () => initialData?.meta?.codexFastMode ?? false,
+  );
+  const [codexExclusiveFields, setCodexExclusiveFields] = useState<string[]>(
+    () => initialData?.meta?.codexExclusiveFields ?? [],
   );
   const [codexChatReasoning, setCodexChatReasoning] =
     useState<CodexChatReasoning>(
@@ -1941,6 +1945,14 @@ function ProviderFormFull({
           ? selectedGitHubAccountId
           : undefined,
       codexFastMode: isClaudeCodexOauthProvider ? codexFastMode : undefined,
+      codexExclusiveFields:
+        appId === "codex" && codexExclusiveFields.length > 0
+          ? Array.from(
+              new Set(
+                codexExclusiveFields.map((key) => key.trim()).filter(Boolean),
+              ),
+            )
+          : undefined,
       codexChatReasoning:
         appId === "codex" && category !== "official" && isCodexChatFormat
           ? normalizeCodexChatReasoningForSave(codexChatReasoning)
@@ -2872,6 +2884,8 @@ function ProviderFormFull({
                 authError={codexAuthError}
                 configError={codexConfigError}
                 inactiveFields={inactiveFields}
+                exclusiveFields={codexExclusiveFields}
+                onExclusiveFieldsChange={setCodexExclusiveFields}
               />
               {settingsConfigErrorField}
             </>

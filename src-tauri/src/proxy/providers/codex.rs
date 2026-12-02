@@ -548,6 +548,11 @@ pub fn codex_stack_upstream_rejects_web_search(
             settings: &provider.settings_config,
             official: false,
             proxy_injected_oauth: provider.uses_proxy_injected_oauth(),
+            exclusive_fields: provider
+                .meta
+                .as_ref()
+                .map(|meta| meta.codex_exclusive_fields.as_slice())
+                .unwrap_or(&[]),
         })
         .map(|projection| projection.catalog_input_text());
     let config_text = match &projected {
@@ -1270,6 +1275,7 @@ wire_api = "responses"
                 settings: &provider.settings_config,
                 official: is_codex_official_provider(&provider),
                 proxy_injected_oauth: provider.uses_proxy_injected_oauth(),
+                exclusive_fields: &[],
             })
             .unwrap();
             let config = projection.catalog_input_text();

@@ -26,6 +26,11 @@ interface CodexConfigEditorProps {
 
   /** 行里保存着、但不随切换生效的全局设置。 */
   inactiveFields?: ProviderEditorInactiveField[];
+
+  /** 额外声明为“随供应商切换”的顶层 TOML 键（只存键名，值在 config 里）。 */
+  exclusiveFields?: string[];
+
+  onExclusiveFieldsChange?: (fields: string[]) => void;
 }
 
 const CodexConfigEditor: React.FC<CodexConfigEditorProps> = ({
@@ -40,6 +45,8 @@ const CodexConfigEditor: React.FC<CodexConfigEditorProps> = ({
   authError,
   configError,
   inactiveFields,
+  exclusiveFields = [],
+  onExclusiveFieldsChange,
 }) => {
   const { t } = useTranslation();
 
@@ -71,6 +78,8 @@ const CodexConfigEditor: React.FC<CodexConfigEditorProps> = ({
         configError={configError}
         isProxyTakeover={isProxyTakeover}
         inactiveFields={inactiveFields}
+        exclusiveFields={exclusiveFields}
+        onExclusiveFieldsChange={onExclusiveFieldsChange}
       />
     </div>
   );

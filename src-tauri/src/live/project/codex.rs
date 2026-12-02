@@ -123,6 +123,18 @@ pub struct RowInput<'a> {
     /// 代理注入凭据的 OAuth 卡（xai_oauth、github_copilot…）：本来就没有 Key，行里的
     /// `requires_openai_auth = true` 是旧模板留下的。
     pub proxy_injected_oauth: bool,
+    /// 供应商行里额外声明为“随供应商切换”的顶层 TOML 键（只存键名，值在行里）。
+    pub exclusive_fields: &'a [String],
+}
+
+/// 额外独有字段是否允许投影：只接受顶层裸键，且不能是 cc-switch 自己管理的连接/鉴权字段。
+pub(crate) fn is_extra_exclusive_key(key: &str) -> bool {
+    !key.is_empty()
+        && key
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+        && !floor::CODEX_FLOOR_TOP.contains(&key)
+        && key != "model_providers"
 }
 
 fn config_error(zh: impl Into<String>, en: impl Into<String>) -> AppError {
@@ -170,10 +182,16 @@ impl CodexProjection {
                 ))
             })
             .collect();
-        let exclusive = floor::CODEX_EXCLUSIVE_TOP
+        let mut exclusive_keys: Vec<&str> = floor::CODEX_EXCLUSIVE_TOP.to_vec();
+        for key in input.exclusive_fields {
+            if is_extra_exclusive_key(key) && !exclusive_keys.contains(&key.as_str()) {
+                exclusive_keys.push(key);
+            }
+        }
+        let exclusive = exclusive_keys
             .iter()
             .filter_map(|key| {
-                let value = doc.get(key)?.as_value()?.clone();
+                let value = doc.get(*key)?.as_value()?.clone();
                 Some(((*key).to_string(), undecorated(value)))
             })
             .collect();
@@ -968,6 +986,7 @@ mod tests {
             settings,
             official: false,
             proxy_injected_oauth: false,
+            exclusive_fields: &[],
         })
     }
 
@@ -1211,6 +1230,7 @@ mod tests {
             settings: &keyless,
             official: false,
             proxy_injected_oauth: true,
+            exclusive_fields: &[],
         })
         .unwrap();
         let (table, auth) = custom(&oauth);
@@ -1225,5 +1245,37 @@ mod tests {
                 Route::Default
             ));
         }
+    }
+
+    #[test]
+    fn extra_exclusive_fields_are_projected_and_key_fields_are_ignored() {
+        let settings = row(
+            json!({ "OPENAI_API_KEY": "sk" }),
+            "model = \"gpt-x\"\nservice_tier = \"fast\"\n",
+        );
+        let fields = vec![
+            "service_tier".to_string(),
+            "service_tier".to_string(),
+            "model".to_string(),
+        ];
+        let projection = CodexProjection::of(&RowInput {
+            settings: &settings,
+            official: false,
+            proxy_injected_oauth: false,
+            exclusive_fields: &fields,
+        })
+        .unwrap();
+
+        let service_tiers: Vec<_> = projection
+            .exclusive
+            .iter()
+            .filter(|(key, _)| key == "service_tier")
+            .collect();
+        assert_eq!(service_tiers.len(), 1);
+        assert_eq!(service_tiers[0].1.as_str(), Some("fast"));
+        assert!(
+            !projection.exclusive.iter().any(|(key, _)| key == "model"),
+            "关键字段不能被额外清单劫持"
+        );
     }
 }
