@@ -34,8 +34,8 @@ impl Fixture {
         std::fs::write(root.join("codex_oauth_auth.json"), json!({
             "version": 2, "default_account_id": "fixture-a",
             "accounts": {
-                "fixture-a": {"account_id":"fixture-a", "refresh_token":"fake-a", "authenticated_at":1},
-                "fixture-b": {"account_id":"fixture-b", "refresh_token":"fake-b", "authenticated_at":2}
+                "fixture-a": {"account_id":"fixture-a", "refresh_token":"fake-a", "authenticated_at":1, "token_updated_at_ms":0},
+                "fixture-b": {"account_id":"fixture-b", "refresh_token":"fake-b", "authenticated_at":2, "token_updated_at_ms":0}
             }
         }).to_string()).unwrap();
         Self { _home: home, root }
@@ -86,6 +86,9 @@ fn local_upstream(count: usize) -> (String, std::thread::JoinHandle<usize>) {
                 Ok((mut stream, _)) => {
                     let (active, maximum) = (active.clone(), maximum.clone());
                     workers.push(std::thread::spawn(move || {
+                        // Accepted sockets inherit nonblocking mode on Windows.
+                        // This fixture uses bounded blocking reads in workers.
+                        stream.set_nonblocking(false).unwrap();
                         stream.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
                         let mut request = [0; 4096];
                         stream.read(&mut request).unwrap();
