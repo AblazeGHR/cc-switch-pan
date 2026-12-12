@@ -7,7 +7,7 @@ $ErrorActionPreference = 'Stop'
 $console = Join-Path $BuildRoot 'target/debug/pan-cc-switch.exe'
 $gui = Join-Path $BuildRoot 'target/debug/cc-switch.exe'
 $contract = & $console --version | ConvertFrom-Json
-if ($LASTEXITCODE -or $contract.contract -ne 'pan-cc-switch-gui/v1' -or $contract.guiVersion -ne '4.0.15') { throw 'Build the verified GUI Fork first' }
+if ($LASTEXITCODE -or $contract.contract -ne 'pan-cc-switch-gui/v1' -or $contract.guiVersion -ne '4.0.53') { throw 'Build the verified GUI Fork first' }
 if (!(Test-Path -LiteralPath $gui)) { throw 'GUI executable is missing' }
 New-Item -ItemType Directory -Force -Path $InstallRoot | Out-Null
 Copy-Item -LiteralPath $console -Destination (Join-Path $InstallRoot 'cc-switch.exe')

@@ -40,7 +40,7 @@ fn execute(mut args: Vec<String>) -> Result<Value, String> {
     let in_gui = GUI_STATE.with(|slot| slot.borrow().is_some());
     if args == ["--version"] {
         return Ok(
-            json!({"contract": CONTRACT, "backend": "GUI", "guiVersion": "4.0.15", "guiRevision": "79e754ab1b6ed50da57dae1d0faecab4b3b52f1c"}),
+            json!({"contract": CONTRACT, "backend": "GUI", "guiVersion": env!("CARGO_PKG_VERSION"), "guiRevision": "d200f919ec413d943fe55a996e4c005387d8d20f"}),
         );
     }
     let mut app = AppType::Codex;
@@ -234,20 +234,20 @@ fn read_state() -> Result<AppState, String> {
     // maintenance (migration, log pruning, pricing seeding or vacuum).
     let path = crate::config::get_app_config_dir().join("cc-switch.db");
     let connection =
-        rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+        rusqlite::Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
             .map_err(|_| "Cannot open existing GUI database for reading")?;
     let version: i32 = connection
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .map_err(|_| "Cannot read GUI database version")?;
-    if !(18..=20).contains(&version) {
+    drop(connection);
+    if !(18..=crate::database::SCHEMA_VERSION).contains(&version) {
         return Err(
             "Open the matching GUI to initialize a supported database before listing".into(),
         );
     }
-    Ok(AppState::new(Arc::new(Database {
-        conn: std::sync::Mutex::new(connection),
-        log_count_cache: std::sync::Mutex::new(None),
-    })))
+    let db = Database::open_existing_readonly(&path)
+        .map_err(|_| "Cannot open existing GUI database for reading")?;
+    Ok(AppState::new(Arc::new(db)))
 }
 
 fn require_v2_store() -> Result<(), String> {

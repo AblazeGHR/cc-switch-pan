@@ -1,7 +1,7 @@
 # GUI 业务逻辑共用的 CLI 入口
 
 这是独立 GUI Fork，不是 Pan 插件内嵌的 cc-switch，也不是原 SaladDay CLI 的补丁。
-基线已对齐 GUI 官方 `farion1231/cc-switch` 最新稳定版 **4.0.15**（tag / HEAD `79e754ab1b6ed50da57dae1d0faecab4b3b52f1c`，2026-10-17）。
+基线已对齐 GUI 官方 `farion1231/cc-switch` 最新稳定版 **4.0.53**（tag / HEAD `d200f919ec413d943fe55a996e4c005387d8d20f`，2026-12-12）。
 源码位置 `D:\project\cc-switch-pan`；原 GUI/CLI 仓库只读。
 
 ## 原因与选择
@@ -24,7 +24,7 @@ GUI 未运行时，控制台入口调用同一 GUI 业务代码。旧 GUI/CLI �
 同一路径 GUI 只能运行一个实例；不要同时运行原 GUI 和新 Fork。独立 console 可执行文件只是另一入口，不是第二套数据库。
 安装脚本可将新控制台入口注册为 `cc-switch`，原 GUI 不覆盖，旧 CLI 仅退出并移出 PATH，原文件保留。任何真实账号切换均由用户验收。
 
-官方 schema 20 在 schema 19 基础上增加 MCP Pi 启用列。列表支持只读打开既有 schema 18–20；GUI 启动和实际业务写入按官方逻辑升级。升级到 20 后，旧 GUI 3.20.4 不能直接打开该数据库，回退需要恢复备份；本项目不会降低 user_version。OAuth 仍使用 GUI v2 格式。旧 CLI 已经删除的身份字段不会因数据库升级而恢复。
+官方 schema 已升到 31。列表支持只读打开既有 schema 18–31；GUI 启动和实际业务写入按官方逻辑升级。升级后旧版 CC Switch 不能直接打开该数据库，回退需要恢复备份；本项目不会降低 user_version。OAuth 仍使用 GUI v2 格式。旧 CLI 已经删除的身份字段不会因数据库升级而恢复。
 
 ## 命令
 

@@ -20,8 +20,7 @@ impl Fixture {
         crate::app_store::update_cached_override(Some(root.clone()));
         let db = Database::init().unwrap();
         let provider = Provider::with_id("fixture".into(), "Fixture".into(), json!({}), None);
-        db.save_provider(AppType::Codex.as_str(), &provider)
-            .unwrap();
+        db.save_provider(&AppType::Codex, &provider).unwrap();
         let mut managed = Provider::with_id("managed".into(), "Managed".into(), json!({}), None);
         managed.meta = Some(
             serde_json::from_value(json!({"providerType": "codex_oauth", "authBinding": {
@@ -30,7 +29,7 @@ impl Fixture {
             .unwrap(),
         );
         assert!(managed.is_codex_oauth());
-        db.save_provider("codex", &managed).unwrap();
+        db.save_provider(&AppType::Codex, &managed).unwrap();
         std::fs::write(root.join("codex_oauth_auth.json"), json!({
             "version": 2, "default_account_id": "fixture-a",
             "accounts": {
@@ -123,7 +122,7 @@ impl Fixture {
             "code": format!("({{request:{{url:{url:?},method:'GET'}},extractor:()=>({{remaining:42,unit:'USD'}})}})")
         }})).unwrap());
         assert!(provider.has_usage_script_enabled());
-        db.save_provider("codex", &provider).unwrap();
+        db.save_provider(&AppType::Codex, &provider).unwrap();
     }
 }
 
